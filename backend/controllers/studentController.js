@@ -103,8 +103,6 @@ const createStudent = async (req, res) => {
   }
 };
 
-// NOTE: Please ensure you have your full updateStudent code here.
-// I am keeping the placeholder structure you provided to avoid overwriting your work.
 const updateStudent = async (req, res) => {
   const connection = await db.getConnection();
   try {
@@ -241,20 +239,42 @@ const getAllStudents = async (req, res) => {
   }
 };
 
+// ⭐ FIXED: Now includes enrolled subjects
 const getStudentById = async (req, res) => {
   try {
+    // 1. Get Student Basic Info
     const [rows] = await db.query(`SELECT * FROM students WHERE id = ?`, [
       req.params.id,
     ]);
-    if (rows.length === 0)
+
+    if (rows.length === 0) {
       return res.status(404).json({ message: "Student not found" });
-    res.json(rows[0]);
+    }
+
+    const student = rows[0];
+
+    // 2. Get Enrolled Subjects with Details
+    const [subjects] = await db.query(
+      `SELECT s.id, s.subject_name, s.theory_code, s.theory_full_marks, 
+              s.practical_full_marks, s.total_credit_hour
+       FROM student_subjects ss
+       JOIN subjects s ON ss.subject_id = s.id
+       WHERE ss.student_id = ?
+       ORDER BY s.subject_name`,
+      [req.params.id]
+    );
+
+    // 3. Return Student with Subjects
+    res.json({
+      ...student,
+      subjects: subjects,
+    });
   } catch (error) {
+    console.error("Get Student Error:", error);
     res.status(500).json({ message: error.message });
   }
 };
 
-// --- ROBUST DELETE HANDLER ---
 const deleteStudent = async (req, res) => {
   const connection = await db.getConnection();
   const studentId = req.params.id;
@@ -269,16 +289,12 @@ const deleteStudent = async (req, res) => {
   try {
     await connection.beginTransaction();
 
-    // 1. Manually clean up dependencies (in case ON DELETE CASCADE is missing)
-    // We wrap these in try-catch to ignore errors if the table doesn't exist
-
-    // Delete Subjects
+    // 1. Manually clean up dependencies
     await connection.execute(
       `DELETE FROM student_subjects WHERE student_id = ?`,
       [studentId]
     );
 
-    // Delete Attendance (If table exists)
     try {
       await connection.execute(`DELETE FROM attendance WHERE student_id = ?`, [
         studentId,
@@ -287,7 +303,6 @@ const deleteStudent = async (req, res) => {
       /* Ignore table not found */
     }
 
-    // Delete Marks/Results (If table exists)
     try {
       await connection.execute(`DELETE FROM marks WHERE student_id = ?`, [
         studentId,
@@ -315,11 +330,10 @@ const deleteStudent = async (req, res) => {
     await connection.rollback();
     console.error(`[BACKEND] Delete Transaction Failed:`, error);
 
-    // Check for Foreign Key Constraint failure
     if (error.code === "ER_ROW_IS_REFERENCED_2") {
       return res.status(409).json({
         message:
-          "Cannot delete: Student has related records (e.g., fees, results) that must be deleted first.",
+          "Cannot delete: Student has related records that must be deleted first.",
       });
     }
 

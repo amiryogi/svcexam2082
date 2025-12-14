@@ -20,3 +20,8 @@ export const createStudent = async (formData) => {
   const { data } = await api.post("/students", formData);
   return data;
 };
+// 4. Delete student
+export const deleteStudent = async (id) => {
+  const { data } = await api.delete(`/students/${id}`);
+  return data;
+};

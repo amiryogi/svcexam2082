@@ -1,21 +1,43 @@
 import { useState, useEffect } from "react";
-import { getAllStudents } from "../services/studentService"; // Ensure this service exists or use fetch directly
+import { getAllStudents } from "../services/studentService";
 import { Link } from "react-router-dom";
 import toast from "react-hot-toast";
-import { Edit, Trash2, UserPlus, Filter, User } from "lucide-react"; // Using Lucide icons for reliability
+import { Edit, Trash2, UserPlus, Filter, User, Eye } from "lucide-react";
+
+const API_BASE_URL = "http://localhost:5000"; // Add this constant
 
 const StudentList = () => {
-  // 1. State Management
   const [students, setStudents] = useState([]);
   const [loading, setLoading] = useState(true);
-
-  // Filters state
   const [filters, setFilters] = useState({
-    class_level: "", // '11' or '12'
-    faculty: "", // 'Science', 'Management', etc.
+    class_level: "",
+    faculty: "",
   });
 
-  // 2. Fetch Data on Load & When Filters Change
+  // Helper function to get auth headers
+  const getAuthHeaders = () => {
+    let token = localStorage.getItem("token");
+    if (!token) {
+      const userStr = localStorage.getItem("user");
+      if (userStr) {
+        try {
+          const userObj = JSON.parse(userStr);
+          token = userObj.token || userObj.accessToken;
+        } catch (e) {
+          console.error("Error parsing user from localStorage:", e);
+        }
+      }
+    }
+
+    // Debug: Log token status
+    console.log("🔑 Token found:", token ? "YES" : "NO");
+    if (token) {
+      console.log("🔑 Token preview:", token.substring(0, 20) + "...");
+    }
+
+    return token ? { Authorization: `Bearer ${token}` } : {};
+  };
+
   useEffect(() => {
     fetchStudents();
   }, [filters]);
@@ -23,9 +45,6 @@ const StudentList = () => {
   const fetchStudents = async () => {
     try {
       setLoading(true);
-      // If getAllStudents service isn't working, replace this line with a direct fetch:
-      // const res = await fetch(`/api/students?class_level=${filters.class_level}&faculty=${filters.faculty}`);
-      // const data = await res.json();
       const data = await getAllStudents(filters);
       setStudents(data);
     } catch (error) {
@@ -36,38 +55,61 @@ const StudentList = () => {
     }
   };
 
+  // FIXED DELETE FUNCTION
   const handleDelete = async (id) => {
     if (!window.confirm("Are you sure you want to delete this student?"))
       return;
 
     try {
-      const response = await fetch(`/api/students/${id}`, { method: "DELETE" });
+      console.log("🗑️ Deleting student ID:", id);
+
+      const headers = getAuthHeaders();
+      console.log("📤 Sending headers:", headers);
+
+      const response = await fetch(`${API_BASE_URL}/api/students/${id}`, {
+        method: "DELETE",
+        headers: {
+          ...headers,
+          "Content-Type": "application/json",
+        },
+      });
+
+      console.log("📥 Delete response status:", response.status);
+
       if (response.ok) {
-        toast.success("Student deleted");
+        toast.success("Student deleted successfully");
         setStudents(students.filter((s) => s.id !== id));
       } else {
-        toast.error("Failed to delete");
+        const errorData = await response.json().catch(() => ({}));
+        console.error("❌ Delete failed:", errorData);
+
+        if (response.status === 401) {
+          toast.error("Session expired. Please login again.");
+          // Optionally redirect to login
+          // window.location.href = '/login';
+        } else {
+          toast.error(errorData.message || "Failed to delete student");
+        }
       }
     } catch (error) {
-      toast.error("Error deleting student");
+      console.error("❌ Delete error:", error);
+      toast.error("Error deleting student: " + error.message);
     }
   };
 
-  // Helper to handle filter inputs
   const handleFilterChange = (e) => {
     setFilters({ ...filters, [e.target.name]: e.target.value });
   };
 
   return (
     <div className="space-y-6 p-6">
-      {/* --- Header Section --- */}
+      {/* Header Section */}
       <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
         <div>
           <h1 className="text-2xl font-bold text-gray-800">Students</h1>
           <p className="text-gray-500 text-sm">Manage Grade 11 & 12 students</p>
         </div>
 
-        {/* Add Button */}
         <Link
           to="/students/add"
           className="bg-blue-600 text-white px-4 py-2 rounded-lg font-medium hover:bg-blue-700 transition flex items-center gap-2"
@@ -76,7 +118,7 @@ const StudentList = () => {
         </Link>
       </div>
 
-      {/* --- Filter Bar --- */}
+      {/* Filter Bar */}
       <div className="bg-white p-4 rounded-xl shadow-sm border border-gray-200 flex flex-wrap gap-4 items-center">
         <div className="flex items-center gap-2 text-gray-600">
           <Filter size={18} />
@@ -107,7 +149,7 @@ const StudentList = () => {
         </select>
       </div>
 
-      {/* --- Data Table --- */}
+      {/* Data Table */}
       <div className="bg-white rounded-xl shadow-sm border border-gray-200 overflow-hidden">
         {loading ? (
           <div className="p-8 text-center text-gray-500">
@@ -143,11 +185,10 @@ const StudentList = () => {
                       </td>
                       <td className="px-6 py-4">
                         <div className="flex items-center gap-3">
-                          {/* Image Avatar */}
                           <div className="w-10 h-10 rounded-full bg-gray-100 overflow-hidden border border-gray-200 flex-shrink-0">
                             {student.image_url ? (
                               <img
-                                src={`http://localhost:5000${student.image_url}`}
+                                src={`${API_BASE_URL}${student.image_url}`}
                                 alt="Student"
                                 className="w-full h-full object-cover"
                                 onError={(e) => {
@@ -156,7 +197,6 @@ const StudentList = () => {
                                 }}
                               />
                             ) : null}
-                            {/* Fallback Icon if image fails or is null */}
                             <div
                               className={`w-full h-full items-center justify-center text-gray-400 ${
                                 student.image_url ? "hidden" : "flex"
@@ -179,9 +219,18 @@ const StudentList = () => {
                       </td>
                       <td className="px-6 py-4">{student.enrollment_year}</td>
 
-                      {/* --- ACTIONS COLUMN --- */}
+                      {/* ACTIONS COLUMN */}
                       <td className="px-6 py-4 text-right">
                         <div className="flex items-center justify-end gap-2">
+                          {/* View Button */}
+                          <Link
+                            to={`/students/${student.id}`}
+                            className="p-2 text-green-600 hover:bg-green-50 rounded-lg transition"
+                            title="View Details"
+                          >
+                            <Eye size={18} />
+                          </Link>
+
                           {/* Edit Button */}
                           <Link
                             to={`/students/edit/${student.id}`}

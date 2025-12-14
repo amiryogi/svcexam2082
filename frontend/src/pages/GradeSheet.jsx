@@ -10,26 +10,42 @@ import {
 } from "lucide-react";
 import toast from "react-hot-toast";
 
-const Gradesheet = () => {
-  // Mode: 'single' or 'batch'
-  const [viewMode, setViewMode] = useState("single");
+const API_BASE_URL = "http://localhost:5000";
 
-  // Search State (Single Student)
+const Gradesheet = () => {
+  const [viewMode, setViewMode] = useState("single");
   const [searchTerm, setSearchTerm] = useState("");
   const [students, setStudents] = useState([]);
   const [filteredStudents, setFilteredStudents] = useState([]);
+  const [exams, setExams] = useState([]);
+  const [selectedExam, setSelectedExam] = useState("");
 
   // Batch Filter State
   const [batchFaculty, setBatchFaculty] = useState("All");
   const [batchYear, setBatchYear] = useState("");
 
   // Report Data State
-  const [reportData, setReportData] = useState(null); // For Single Student
-  const [batchData, setBatchData] = useState([]); // For Class Batch
+  const [reportData, setReportData] = useState(null);
+  const [batchData, setBatchData] = useState([]);
   const [loading, setLoading] = useState(false);
+
+  const getAuthHeaders = () => {
+    let token = localStorage.getItem("token");
+    if (!token) {
+      const userStr = localStorage.getItem("user");
+      if (userStr) {
+        try {
+          const userObj = JSON.parse(userStr);
+          token = userObj.token || userObj.accessToken;
+        } catch (e) {}
+      }
+    }
+    return token ? { Authorization: `Bearer ${token}` } : {};
+  };
 
   useEffect(() => {
     loadStudents();
+    loadExams();
   }, []);
 
   useEffect(() => {
@@ -48,7 +64,9 @@ const Gradesheet = () => {
 
   const loadStudents = async () => {
     try {
-      const res = await fetch("/api/students");
+      const res = await fetch(`${API_BASE_URL}/api/students`, {
+        headers: getAuthHeaders(),
+      });
       if (!res.ok) throw new Error("Failed to fetch students");
       const data = await res.json();
       setStudents(data);
@@ -57,12 +75,38 @@ const Gradesheet = () => {
     }
   };
 
+  const loadExams = async () => {
+    try {
+      const res = await fetch(`${API_BASE_URL}/api/exams`, {
+        headers: getAuthHeaders(),
+      });
+      if (!res.ok) throw new Error("Failed to fetch exams");
+      const data = await res.json();
+      setExams(data);
+      // Auto-select first exam
+      if (data.length > 0) {
+        setSelectedExam(data[0].id.toString());
+      }
+    } catch (error) {
+      console.error(error);
+      toast.error("Failed to load exams");
+    }
+  };
+
   const generateSingleReport = async (student) => {
+    if (!selectedExam) {
+      toast.error("Please select an exam first");
+      return;
+    }
+
     setLoading(true);
     setViewMode("single");
-    setSearchTerm(""); // Clear search to hide dropdown
+    setSearchTerm("");
     try {
-      const res = await fetch(`/api/reports/student/${student.id}`);
+      const res = await fetch(
+        `${API_BASE_URL}/api/reports/student/${student.id}?exam_id=${selectedExam}`,
+        { headers: getAuthHeaders() }
+      );
       if (!res.ok) throw new Error("Failed to generate report");
 
       const data = await res.json();
@@ -76,6 +120,11 @@ const Gradesheet = () => {
   };
 
   const generateBatchReport = async (classLevel) => {
+    if (!selectedExam) {
+      toast.error("Please select an exam first");
+      return;
+    }
+
     const confirmMsg =
       `Generate reports for Class ${classLevel} ` +
       (batchFaculty !== "All" ? `(${batchFaculty}) ` : "") +
@@ -86,17 +135,17 @@ const Gradesheet = () => {
 
     setLoading(true);
     setViewMode("batch");
-    setBatchData([]); // Clear previous
+    setBatchData([]);
     setReportData(null);
 
     try {
-      // Construct Query Params
-      const params = new URLSearchParams();
+      const params = new URLSearchParams({ exam_id: selectedExam });
       if (batchFaculty !== "All") params.append("faculty", batchFaculty);
       if (batchYear) params.append("year", batchYear);
 
       const res = await fetch(
-        `/api/reports/class/${classLevel}?${params.toString()}`
+        `${API_BASE_URL}/api/reports/class/${classLevel}?${params.toString()}`,
+        { headers: getAuthHeaders() }
       );
 
       if (!res.ok) throw new Error("Failed to fetch batch reports");
@@ -121,7 +170,6 @@ const Gradesheet = () => {
     window.print();
   };
 
-  // --- REUSABLE GRADESHEET TEMPLATE ---
   const ReportTemplate = ({ data }) => (
     <div
       className="bg-white p-8 mx-auto shadow-lg print:shadow-none print:w-full print:p-0 print:break-after-page mb-10 print:mb-0"
@@ -207,13 +255,16 @@ const Gradesheet = () => {
               Cr. Hr
             </th>
             <th colSpan="2" className="border border-black p-2">
-              Grade Obtained
+              Marks Obtained
+            </th>
+            <th rowSpan="2" className="border border-black p-2 w-20">
+              Total
             </th>
             <th rowSpan="2" className="border border-black p-2 w-16">
-              Final Grade
+              Grade
             </th>
             <th rowSpan="2" className="border border-black p-2 w-16">
-              Grade Point
+              GP
             </th>
           </tr>
           <tr className="bg-gray-100">
@@ -232,10 +283,16 @@ const Gradesheet = () => {
                 {sub.total_credit_hour}
               </td>
               <td className="border border-black p-2">
-                {sub.theory_obtained ? "P" : "-"}
+                {sub.theory_obtained || "-"}
               </td>
               <td className="border border-black p-2">
-                {sub.practical_obtained ? "P" : "-"}
+                {sub.practical_obtained || "-"}
+              </td>
+              <td className="border border-black p-2 font-bold">
+                {(
+                  parseFloat(sub.theory_obtained || 0) +
+                  parseFloat(sub.practical_obtained || 0)
+                ).toFixed(0)}
               </td>
               <td className="border border-black p-2 font-bold">
                 {sub.final_grade}
@@ -243,10 +300,10 @@ const Gradesheet = () => {
               <td className="border border-black p-2">{sub.grade_point}</td>
             </tr>
           ))}
-          {/* Fill empty rows to maintain A4 look */}
           {[...Array(Math.max(0, 8 - data.subjects.length))].map((_, i) => (
             <tr key={`empty-${i}`}>
               <td className="border border-black p-4">&nbsp;</td>
+              <td className="border border-black p-4"></td>
               <td className="border border-black p-4"></td>
               <td className="border border-black p-4"></td>
               <td className="border border-black p-4"></td>
@@ -259,7 +316,7 @@ const Gradesheet = () => {
         <tfoot>
           <tr className="bg-gray-50 font-bold">
             <td
-              colSpan="6"
+              colSpan="7"
               className="border border-black p-2 text-right uppercase"
             >
               Grade Point Average (GPA):
@@ -292,9 +349,9 @@ const Gradesheet = () => {
 
   return (
     <div className="min-h-screen bg-gray-50 p-6 print:p-0 print:bg-white">
-      {/* --- CONTROLS SECTION (Hidden on Print) --- */}
+      {/* CONTROLS SECTION */}
       <div className="print:hidden max-w-6xl mx-auto space-y-6">
-        {/* Header & Title */}
+        {/* Header */}
         <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
           <div>
             <h1 className="text-2xl font-bold text-gray-800 flex items-center gap-2">
@@ -306,15 +363,39 @@ const Gradesheet = () => {
           </div>
         </div>
 
+        {/* Exam Selector (CRITICAL) */}
+        <div className="bg-yellow-50 border-2 border-yellow-300 p-4 rounded-xl">
+          <label className="block text-sm font-bold text-gray-700 mb-2">
+            📝 Select Exam (Required)
+          </label>
+          <select
+            value={selectedExam}
+            onChange={(e) => setSelectedExam(e.target.value)}
+            className="w-full md:w-96 border-2 border-yellow-400 rounded-lg px-4 py-2.5 text-base font-medium focus:ring-2 focus:ring-yellow-500 outline-none"
+          >
+            <option value="">-- Choose an exam --</option>
+            {exams.map((exam) => (
+              <option key={exam.id} value={exam.id}>
+                {exam.exam_name} (
+                {new Date(exam.exam_date).toLocaleDateString()})
+              </option>
+            ))}
+          </select>
+          {!selectedExam && (
+            <p className="text-red-600 text-xs mt-2">
+              ⚠️ Please select an exam to generate gradesheets
+            </p>
+          )}
+        </div>
+
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-          {/* LEFT: Batch Generation Panel */}
+          {/* Batch Panel */}
           <div className="bg-white p-5 rounded-xl shadow-sm border border-gray-200">
             <h3 className="text-sm font-bold text-gray-500 uppercase tracking-wider mb-4 flex items-center gap-2">
-              <Users size={16} /> Batch Print (Entire Class)
+              <Users size={16} /> Batch Print
             </h3>
 
             <div className="flex flex-wrap gap-3 items-center mb-4">
-              {/* Faculty Select */}
               <div className="flex-1 min-w-[140px]">
                 <label className="block text-xs font-semibold text-gray-500 mb-1">
                   Faculty
@@ -331,7 +412,6 @@ const Gradesheet = () => {
                 </select>
               </div>
 
-              {/* Year Input */}
               <div className="w-32">
                 <label className="block text-xs font-semibold text-gray-500 mb-1">
                   Year
@@ -349,23 +429,25 @@ const Gradesheet = () => {
             <div className="flex gap-3">
               <button
                 onClick={() => generateBatchReport("11")}
-                className="flex-1 bg-blue-50 text-blue-700 border border-blue-200 px-4 py-2 rounded-lg font-medium hover:bg-blue-100 flex items-center justify-center gap-2 transition"
+                disabled={!selectedExam}
+                className="flex-1 bg-blue-50 text-blue-700 border border-blue-200 px-4 py-2 rounded-lg font-medium hover:bg-blue-100 flex items-center justify-center gap-2 transition disabled:opacity-50 disabled:cursor-not-allowed"
               >
                 Generate Class 11
               </button>
               <button
                 onClick={() => generateBatchReport("12")}
-                className="flex-1 bg-blue-50 text-blue-700 border border-blue-200 px-4 py-2 rounded-lg font-medium hover:bg-blue-100 flex items-center justify-center gap-2 transition"
+                disabled={!selectedExam}
+                className="flex-1 bg-blue-50 text-blue-700 border border-blue-200 px-4 py-2 rounded-lg font-medium hover:bg-blue-100 flex items-center justify-center gap-2 transition disabled:opacity-50 disabled:cursor-not-allowed"
               >
                 Generate Class 12
               </button>
             </div>
           </div>
 
-          {/* RIGHT: Single Student Search */}
+          {/* Single Student Search */}
           <div className="bg-white p-5 rounded-xl shadow-sm border border-gray-200">
             <h3 className="text-sm font-bold text-gray-500 uppercase tracking-wider mb-4 flex items-center gap-2">
-              <Search size={16} /> Single Student Print
+              <Search size={16} /> Single Student
             </h3>
 
             <div className="relative">
@@ -383,7 +465,6 @@ const Gradesheet = () => {
                 />
               </div>
 
-              {/* Search Dropdown */}
               {filteredStudents.length > 0 && (
                 <div className="absolute top-full left-0 right-0 bg-white border border-gray-200 shadow-xl rounded-lg mt-1 z-50 max-h-60 overflow-auto">
                   {filteredStudents.map((student) => (
@@ -419,7 +500,7 @@ const Gradesheet = () => {
         </div>
       </div>
 
-      {/* --- CONTENT SECTION --- */}
+      {/* CONTENT SECTION */}
       <div className="mt-8">
         {loading && (
           <div className="flex flex-col items-center justify-center py-20 text-gray-500">
@@ -428,14 +509,12 @@ const Gradesheet = () => {
           </div>
         )}
 
-        {/* View Mode: Single */}
         {!loading && viewMode === "single" && reportData && (
           <div className="flex justify-center">
             <ReportTemplate data={reportData} />
           </div>
         )}
 
-        {/* View Mode: Batch */}
         {!loading && viewMode === "batch" && batchData.length > 0 && (
           <div className="print:block">
             {batchData.map((report, idx) => (
@@ -451,7 +530,7 @@ const Gradesheet = () => {
               No report generated yet
             </p>
             <p className="text-sm text-gray-400">
-              Search for a student or use batch generation above.
+              Select an exam and search for a student or use batch generation.
             </p>
           </div>
         )}
